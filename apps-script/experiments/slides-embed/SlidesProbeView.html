@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<style>
+body{font:15px system-ui;color:#162439;margin:12px}
+section{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+button,select,a{padding:10px;font:inherit;min-height:44px;box-sizing:border-box}
+iframe{width:100%;height:clamp(215px,57vw,66vh);border:0;background:#edf0f3}
+output{display:block;margin:8px 0}li{margin:4px}
+</style></head><body>
+<strong>SIMULATION / Private Slides test</strong>
+<section>
+<select id="route" aria-label="Viewer"><option value="embed">Slides embed</option><option value="preview">Slides preview</option><option value="drive">Drive preview</option></select>
+<button id="a">A (blue)</button><button id="b">B (red)</button>
+<button id="reload">Reload</button><a id="direct" target="_blank" rel="noopener noreferrer">Open Slides</a>
+</section>
+<div id="host"></div>
+<output id="status" aria-live="polite"></output>
+<section><button id="seen">Correct slide visible</button><button id="failed">Blank / login / wrong deck</button></section>
+<ol id="results"></ol>
+<script>
+const ids = {A:'<?= deckA ?>',B:'<?= deckB ?>'};
+const el = id => document.getElementById(id);
+let current, start, description, timeout;
+function load(label){
+  current=label;
+  clearTimeout(timeout);
+  const route=el('route').value;
+  const slides='https://docs.google.com/presentation/d/'+ids[label];
+  const frame=document.createElement('iframe');
+  frame.allowFullscreen=true;
+  frame.title='Synthetic deck '+label;
+  frame.referrerPolicy='no-referrer';
+  frame.src=route==='drive'?'https://drive.google.com/file/d/'+ids[label]+'/preview':
+    slides+'/'+route+(route==='embed'?'?start=false&loop=false':'');
+  el('direct').href=slides+'/edit';
+  description=label+' / '+route;
+  el('status').textContent=description+' - Check the deck letter and try Next.';
+  el('seen').disabled=el('failed').disabled=false;
+  start=performance.now();
+  el('host').replaceChildren(frame);
+  timeout=setTimeout(()=>el('status').textContent=description+' - If blocked, record the failure and try another viewer.',15000);
+}
+function record(ok){
+  clearTimeout(timeout);
+  const item=document.createElement('li');
+  item.textContent=description+(ok?' - visible after ~'+((performance.now()-start)/1000).toFixed(1)+' s (manual)':' - failed');
+  el('results').prepend(item);
+  el('status').textContent='Recorded locally. Check navigation and full screen.';
+  el('seen').disabled=el('failed').disabled=true;
+}
+el('a').onclick=()=>load('A');
+el('b').onclick=()=>load('B');
+el('route').onchange=el('reload').onclick=()=>load(current);
+el('seen').onclick=()=>record(true);
+el('failed').onclick=()=>record(false);
+load('A');
+</script></body></html>

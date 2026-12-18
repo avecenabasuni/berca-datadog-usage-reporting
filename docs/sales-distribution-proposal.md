@@ -1,0 +1,79 @@
+# Report approval and sales distribution
+
+**Status: implementation direction approved, 2026-12-07.** The source baseline is commit `f58040c`. The operator supplied the authorized Berca account and the exact allowed domain `berca.co.id`. Configure the operator and pilot inbox via Script Properties. Deploy only to that operator, execute as the accessing user, and confirm actual Workspace permissions during the pilot. Development uses a simulated transport. Live pilot sending, production deployment, and sending to mapped Sales PICs require separate approval. Sales forwards the report to customers.
+
+## Approved refinements
+
+The Report Center has Reports, Customers, and Activity sections. The existing internal digest may include a configured Report Center URL. Script Properties hold the operator address, exact allowed recipient domains, test mode, and optional review URL. In test mode, route the preview and simulated submission to the operator and show the mapped PIC separately. Use the same explicit approval fingerprint and append-only events as the future live workflow.
+
+Reports remain visible for review when distribution is blocked. Block when the latest deck identity cannot be verified, the billing month is incomplete, billing rows conflict, or billed activity lacks the on-demand value needed for the report's billing conclusion. A missing commitment on an explicitly uncommitted product, a safely omitted incompatible comparison, unavailable supplemental metered data, and inconclusive or unavailable hourly evidence do not independently block. Record missing supplemental coverage as a warning. A legacy deck without revision-level evidence can be reviewed and previewed, but remains blocked until regenerated with that evidence. Editing Slides is allowed, and the operator remains responsible for reviewing materially edited content against the billing evidence.
+
+## Implementation status
+
+The production candidate implements operator-approved distribution to one mapped Sales PIC. Follow the [production release candidate runbook](report-center-pilot.md#production-release-candidate) for deployment, verification, and rollback. This section's original simulation-only configuration is retained below as historical context.
+
+## Initial simulation and pilot configuration
+
+The [controlled pilot runbook](report-center-pilot.md) supersedes the initial simulation-only configuration below. The pilot candidate supports a server-enforced operator-only mail path, which must remain unused until Stage D is approved. Sales delivery remains disabled.
+
+The review interface, protected roster mapping, final preview, and simulated approval and reconciliation are implemented locally. No MailApp call is reachable from the Report Center. The existing internal digest can include the configured review URL. The source bundle includes the new server module. Publish the `ReportCenter.html` template as a separate HTML file in the same project only after authorization. Never include both the bundle and duplicate modular server files in a deployment.
+
+| Script Property | Purpose |
+| --- | --- |
+| `DD_CENTER_OPERATOR_EMAIL` | Authorized operator and simulated pilot recipient. Use the approved Berca Workspace account. |
+| `DD_CENTER_ALLOWED_DOMAINS` | Comma-separated exact domains. Pilot uses `berca.co.id`. |
+| `DD_CENTER_TEST_MODE` | Set `true` to allow simulated approvals only. Missing or other values disable the sales action. |
+| `DD_CENTER_PREVIEW_FOLDER_ID` | Dedicated private My Drive folder that the operator owns. Preserve the existing report storage layout. |
+| `DD_CENTER_URL` | Optional deployed Google Apps Script `/exec` URL for the internal digest. Set after deployment is approved and access is verified. |
+
+Run `node apps-script/tests/report-center.test.cjs` for bundle parity, server and client syntax, identity, eligibility, recipient validation, snapshot invalidation, simulated and ambiguous submission, roster isolation, and the monthly orchestration regression. Native Workspace rendering, inherited ACL behavior, mobile preview, real sender authorization, and delivery remain controlled-pilot checks. Keep simulation events distinguishable from any later live pilot attempts when adding live transport.
+
+## MVP and alternatives
+
+| Approach | Fit with the current implementation | Trade-off |
+| --- | --- | --- |
+| Sheets controls | Reuses the workbook and can call the same export and send functions. | Fastest UI to build, but a checkbox or edited cell cannot prove review of a specific PDF or email. A guarded UI still needs server-side authentication and validation. Editing and preview are awkward on mobile. |
+| Gmail drafts | Supports native mobile review and editable email with an attachment. | `GmailApp.createDraft` needs Gmail access. The user can change the envelope or attachment and send outside the application, so the app cannot enforce the reviewed snapshot or reliably record that send through MailApp. Suitable when manual sending is the desired control. |
+| Apps Script Web App | Reuses the same project, workbook, Drive, export, and MailApp. Provides a filtered queue and one explicit approval action for a specific snapshot. | Requires a versioned deployment and internal Google authentication. HTML Service runs in a sandbox. Open PDFs in Drive in a new tab or app and test that flow on mobile. |
+
+Recommend a small, responsive Web App in the existing project for one operator first. Deploy to the operator only and run as the accessing user, who must have the required Drive, Sheets, and Mail permissions. Confirm the intended sending account before rollout. Expand access only if the first deployment proves the identity and authorization model. Keep the existing digest as the entry cue. The operator can bookmark the Web App, so no digest change is necessary.
+
+## Journey and integration boundaries
+
+1. Open the review queue and select a report by customer, month, and deck revision. Open the editable Slides and make any changes.
+2. Export the current Slides to a private final PDF. Show its exact Drive file, an open-preview action, coverage warnings, the sales PIC, and a personalized plain-text subject and body. MVP supports one selected recipient from the mapping, without CC, BCC, or arbitrary address entry. The operator can edit the wording before approval.
+3. Submit **Approve and send**. Resolve report and recipient server-side, require a fresh preview fingerprint and an authorized operator, and record the approval before handing the exact attachment and message to MailApp. Show submitted, blocked, or unconfirmed status. The current coverage flags should be visible in review, with a conservative MVP send gate for incomplete billing or conflicts unless an explicit exception policy is approved. Missing optional investigation evidence remains a warning.
+
+## Data ownership
+
+| Store | Role |
+| --- | --- |
+| Customers | Add protected, manually maintained sales PIC name, internal email, and a separate distribution eligibility flag defaulting to false. Discovery owns its existing roster fields only. Check the exact site/account scope, duplicates, and format. The active distribution settings must be edited through a controlled administrative path using the same lock as send. Protect the columns from routine edits. |
+| Report History | Remains the report and artifact index. A review link or computed roll-up is optional and derived from the distribution events. Keep generation statuses and historical rows intact. |
+| Report state and Drive | Resolve the current deck by server-side scope and month, with revision and file IDs. Export through the existing PDF primitives. Stage a restricted, non-replaced preview PDF, record deck modification stamp and its SHA-256, and use the same bytes at send. Do not treat a filename or modification stamp alone as content identity. |
+| Distribution Log | Separate restricted workbook tab with append-only event rows. Store event and attempt IDs, scope, month, revision, deck and PDF IDs, approved PDF digest, recipient and message snapshot or an immutable restricted reference plus digest, actor, UTC timestamp, type, and a short reason or reconciliation evidence. Display time in WIB. Derive lifecycle from these records rather than maintaining a second writable status. Sheet protection is an operational control and does not make the log tamper-proof against administrators. |
+
+## Lifecycle and send guarantees
+
+- Review projection: `Needs review → Preview ready → Approved`, with `Stale` when the deck revision or modification stamp, PDF bytes, PIC, eligibility, or approved email content changes. A missing or invalid PIC, duplicate mapping, unauthorized recipient, or a blocking evidence condition leaves the send unavailable. Re-export or rebuild the preview as applicable and require explicit new approval. Existing historical approvals are retained.
+- Delivery events: `Approved → Sending → Submitted` when the MailApp call returns, or `Sending → Unconfirmed` if it throws or the worker stops before recording the outcome. A failure before calling MailApp is recorded as blocked without claiming a send. Use separate reconciling events `Confirmed sent` and `Confirmed not sent`, with actor, reason, and evidence. Keep the same scope/month blocked while an outcome is unresolved. Absence of evidence by itself is insufficient to clear it.
+- Bind approval to a canonical fingerprint of site/account scope, billing month, deck ID and revision, modification stamp, final PDF ID and byte hash, effective recipient and eligibility, subject and body, and attachment name. Resolve the current report and mapping again. Use an opaque preview reference and never trust browser-supplied IDs or addresses as authority. Hash and send the same in-memory bytes. Compare deck state immediately before reserving delivery. Drive and Sheets do not form one transaction. Later source edits cannot change the reserved email or its attachment and require a fresh review for a later send.
+- Use the existing script lock to serialize validation and append a durable reservation with a unique attempt ID before any MailApp call. Flush it before sending. Release the lock before the network call and reacquire it to record the outcome. An existing Sending, Unconfirmed, or Submitted event prevents a second send for the same revision even if wording or recipient changes. After a proven non-send, allow a new attempt only through an explicit new approval. A corrected notice after a successful send requires a new revision and clear acknowledgment of the prior send. Do not run a send worker from the monthly trigger.
+- Include a non-sensitive correlation reference in the actual previewed email. Reconcile against available sender-side records or Workspace administrator evidence. MailApp returns no message ID and cannot inspect the inbox. Submitted means the send call returned, not that the recipient received the message. Never automatically retry an ambiguous outcome.
+
+## Authorization and source changes
+
+- Restrict the Web App deployment and authorize each server-side read, export, and send. Check nonblank active identity against the operator allowlist and fail closed. Test domain policy, OAuth consent, sender identity, and relevant file permissions. The sales PIC receives one PDF as an attachment. The email does not grant Drive access or reveal the central workbook. Protect project editors, the roster mapping, the ledger, and the private final PDF folder. Validate allowed company domains as well as membership in the account's approved mapping. Avoid raw customer data, bodies, and addresses in execution logs. Keep necessary audit data in the protected ledger with an agreed retention policy.
+- `DatadogBatch.gs` and its roster helpers: migrate appended headers and restrict sync writes to generator-owned fields, including row initialization. Existing discovery can re-enable the generation flag. The new eligibility flag never inherits it.
+- `DatadogReport.gs`: extract a private reviewed-export primitive that takes an explicit validated report identity. Reuse folder resolution and PDF export, without relying on `DD_REVIEW_MONTH` or active spreadsheet selection. Protect snapshot creation against deck edits during export. Add a site-aware lookup for new distribution identity while recognizing older report keys.
+- `DatadogHistory.gs`: use the existing index for queue lookup. Do not write approval state into generation status. New server-side review and ledger modules own transition validation, authorization, and audit events. A small HTML file provides the mobile queue, preview links, and confirmation. `DatadogMail.gs` can share email validation and quotas but keeps a separate sales-send entry point from the monthly digest. Update the bundle and deployment documentation for new sources and HTML.
+- Persist the deterministic billing coverage and conflict flags against each new revision as read-only review metadata. This is the only proposed change at the generation boundary. Existing reports without trustworthy revision-level metadata stay visible but blocked for automated sales sending until review evidence is established or the report is regenerated. Never substitute the latest usage snapshot for the evidence of an older deck.
+
+## Migration, implementation milestones, and acceptance
+
+1. **Confirm boundaries.** Approve the sender, operator, recipient domains, coverage rule, retention, and reconciliation owner. Check native Web App authorization and mobile PDF preview with synthetic reports. Freeze the source version and document the current deployment baseline.
+2. **Add storage and preview without sending.** Use an idempotent migration that preserves existing registry and History rows, appends protected columns, and defaults every account to ineligible. Leave prior messages and PDFs without inferred approvals. Existing eligible artifacts enter the review queue only after a fresh preview. Verify legacy report keys, sheet headers, workbook protection, and the existing digest and generation paths.
+3. **Add approval and reconciliation in a sandbox.** Use fake transport in automated tests, then controlled internal test recipients only after authorization. Prove that changes to deck, PDF, mapping, eligibility, or wording reject stale requests. Check unknown and cross-account IDs, missing recipients, account rediscovery, double-clicks, competing tabs, regeneration, file permissions, attachment identity, and quota/size preflight. Inject failures before reservation, after reservation, during send, and after send before persistence. Expect at most one transport call for a reserved revision, and no automatic call after an ambiguous outcome.
+4. **Pilot one operator.** Confirm review and preview on desktop and mobile, one intended sales attachment, correct sender, complete audit and reconciliation, and continued independent digest behavior. Validate real Workspace behavior before broadening access. Disable sales sending independently if a pilot rollback is required, retaining the ledger and existing generator.
+
+Google references: [Web Apps](https://developers.google.com/apps-script/guides/web), [Deployment identities](https://developers.google.com/apps-script/manifest/web-app-api-executable), [Session](https://developers.google.com/apps-script/reference/base/session), [HTML Service restrictions](https://developers.google.com/apps-script/guides/html/restrictions), [GmailApp](https://developers.google.com/apps-script/reference/gmail/gmail-app), [MailApp](https://developers.google.com/apps-script/reference/mail/mail-app), [LockService](https://developers.google.com/apps-script/reference/lock/lock-service), [Utilities](https://developers.google.com/apps-script/reference/utilities/utilities), [Quotas](https://developers.google.com/apps-script/guides/services/quotas).
